@@ -87,18 +87,34 @@ async function getMyOrders(userId) {
   return result.rows;
 }
 
-async function getById(id) {
-  const order = await pool.query("SELECT * FROM orders WHERE id = $1", [id]);
-  const items = await pool.query(
-    "SELECT oi.*, p.name FROM order_items oi JOIN products p ON oi.product_id = p.id WHERE oi.order_id = $1",
-    [id],
-  );
-  const delivery = await pool.query(
-    "SELECT * FROM deliveries WHERE order_id = $1",
-    [id],
-  );
+function httpError(message, status) {
+    const e = new Error(message)
+    e.status = status
+    return e
+}
 
-  return { ...order.rows[0], items: items.rows, delivery: delivery.rows[0] };
+async function getById(id, user) {
+    if (!/^\d+$/.test(String(id))) throw httpError('Захиалга олдсонгүй', 404)
+
+    const order = await pool.query('SELECT * FROM orders WHERE id = $1', [id])
+    if (order.rows.length === 0) throw httpError('Захиалга олдсонгүй', 404)
+    if (user.role !== 'admin' && order.rows[0].user_id !== user.id) {
+        throw httpError('Хандах эрхгүй', 403)
+    }
+
+    const items = await pool.query(
+        `SELECT oi.*, p.name, v.size, v.color,
+           (SELECT image_url FROM product_images WHERE product_id = p.id
+            ORDER BY is_primary DESC, id LIMIT 1) AS image
+         FROM order_items oi
+         JOIN products p ON oi.product_id = p.id
+         LEFT JOIN product_variants v ON oi.variant_id = v.id
+         WHERE oi.order_id = $1`,
+        [id]
+    )
+    const delivery = await pool.query('SELECT * FROM deliveries WHERE order_id = $1', [id])
+
+    return { ...order.rows[0], items: items.rows, delivery: delivery.rows[0] || null }
 }
 
 async function getAll() {

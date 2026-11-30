@@ -21,10 +21,10 @@ async function getMyOrders(req, res) {
 
 async function getById(req, res) {
     try {
-        const result = await orderService.getById(req.params.id)
+        const result = await orderService.getById(req.params.id, req.user)
         res.json(result)
     } catch (err) {
-        res.status(500).json({ error: err.message })
+        res.status(err.status || 500).json({ error: err.message })
     }
 }
 

@@ -211,7 +211,7 @@ function HomeContent() {
               [
                 "New Arrivals",
                 "✦",
-                "Free Shipping",
+                "Free Shipping 200,000₮+",
                 "✦",
                 "Ethically Made",
                 "✦",
