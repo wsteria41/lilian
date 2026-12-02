@@ -38,6 +38,15 @@ async function update(req, res) {
     }
 }
 
+async function updateVariant(req, res) {
+    try {
+        const result = await productService.updateVariantStock(req.params.variantId, req.body.stock)
+        res.json(result)
+    } catch (err) {
+        res.status(500).json({ error: err.message })
+    }
+}
+
 async function deleteProduct(req, res) {
     try {
         const result = await productService.deleteProduct(req.params.id)
@@ -96,4 +105,4 @@ async function deleteVariant(req, res){
     }
 }
 
-module.exports = { getAll, getById, create, update, deleteProduct: deleteProduct, addVariant, getVariants, uploadImage, deleteImage, deleteVariant }
+module.exports = { getAll, getById, create, update, deleteProduct: deleteProduct, addVariant, getVariants, uploadImage, deleteImage, deleteVariant, updateVariant: updateVariant }

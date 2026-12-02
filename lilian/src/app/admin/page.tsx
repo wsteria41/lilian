@@ -15,11 +15,18 @@ interface Img {
   id: number;
   image_url: string;
 }
+interface Info {
+  name: string;
+  description: string;
+  price: string;
+  category: string;
+}
 interface Product {
   id: number;
   name: string;
   price: string;
   category: string;
+  images?: { image_url: string }[];
 }
 
 interface Order {
@@ -42,6 +49,13 @@ const SIZE_PRESETS: Record<string, string[]> = {
   jewelry: ["Free size"],
 };
 
+const CATEGORY_FILTERS = [
+  ["all", "Бүгд"],
+  ["clothes", "Хувцас"],
+  ["shoes", "Гутал"],
+  ["jewelry", "Зүүлт"],
+];
+
 const STATUSES = [
   { value: "pending", label: "Хүлээгдэж байна" },
   { value: "preparing", label: "Бэлдэж байна" },
@@ -50,6 +64,15 @@ const STATUSES = [
   { value: "cancelled", label: "Цуцлагдсан" },
 ];
 
+const PAGE_SIZE = 8;
+
+const infoFrom = (d: any): Info => ({
+  name: d.name || "",
+  description: d.description || "",
+  price: String(Number(d.price) || ""),
+  category: d.category || "clothes",
+});
+
 export default function AdminPage() {
   const router = useRouter();
   const [tab, setTab] = useState<"products" | "orders">("products");
@@ -57,6 +80,8 @@ export default function AdminPage() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [creating, setCreating] = useState(false);
   const [form, setForm] = useState({
     name: "",
     description: "",
@@ -67,23 +92,30 @@ export default function AdminPage() {
   const [detail, setDetail] = useState<{
     variants: Variant[];
     images: Img[];
+    info: Info;
   } | null>(null);
   const [vForm, setVForm] = useState<{
     sizes: string[];
     color: string;
     stock: string;
-  }>({
-    sizes: [],
-    color: "",
-    stock: "",
-  });
+  }>({ sizes: [], color: "", stock: "" });
   const [uploading, setUploading] = useState(false);
+
+  // Жагсаалтын хайлт, шүүлтүүр
+  const [q, setQ] = useState("");
+  const [catFilter, setCatFilter] = useState("all");
+  const [limit, setLimit] = useState(PAGE_SIZE);
 
   const token = () => localStorage.getItem("token") || "";
   const authHeaders = () => ({
     "Content-Type": "application/json",
     Authorization: `Bearer ${token()}`,
   });
+
+  const flash = (msg: string) => {
+    setNotice(msg);
+    setTimeout(() => setNotice(""), 2000);
+  };
 
   const loadProducts = useCallback(async () => {
     const res = await fetch(`${API}/products`);
@@ -114,23 +146,29 @@ export default function AdminPage() {
   }, [router, loadProducts, loadOrders]);
 
   const createProduct = async () => {
+    if (creating) return;
     setError("");
     if (!form.name.trim() || !form.price) {
       setError("Нэр болон үнийг оруулна уу");
       return;
     }
-    const res = await fetch(`${API}/products`, {
-      method: "POST",
-      headers: authHeaders(),
-      body: JSON.stringify({ ...form, price: Number(form.price) }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setError(data.error || "Алдаа гарлаа");
-      return;
+    setCreating(true);
+    try {
+      const res = await fetch(`${API}/products`, {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ ...form, price: Number(form.price) }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Алдаа гарлаа");
+        return;
+      }
+      setForm({ name: "", description: "", price: "", category: "clothes" });
+      loadProducts();
+    } finally {
+      setCreating(false);
     }
-    setForm({ name: "", description: "", price: "", category: "clothes" });
-    loadProducts();
   };
 
   const deleteProduct = async (id: number) => {
@@ -143,6 +181,10 @@ export default function AdminPage() {
       const data = await res.json().catch(() => ({}));
       setError(data.error || "Устгаж чадсангүй");
       return;
+    }
+    if (editing === id) {
+      setEditing(null);
+      setDetail(null);
     }
     loadProducts();
   };
@@ -173,15 +215,62 @@ export default function AdminPage() {
       return;
     }
     setEditing(id);
-    const res = await fetch(`${API}/products/${id}`);
-    const data = await res.json();
-    setDetail({ variants: data.variants || [], images: data.images || [] });
+    setError("");
+    setVForm({ sizes: [], color: "", stock: "" });
+    try {
+      const res = await fetch(`${API}/products/${id}`);
+      if (!res.ok) throw new Error("Мэдээлэл татаж чадсангүй");
+      const d = await res.json();
+      setDetail({
+        variants: d.variants || [],
+        images: d.images || [],
+        info: infoFrom(d),
+      });
+      setTimeout(
+        () =>
+          document
+            .getElementById(`prod-${id}`)
+            ?.scrollIntoView({ behavior: "smooth", block: "nearest" }),
+        80,
+      );
+    } catch (e: any) {
+      setError(e.message);
+      setEditing(null);
+    }
   };
 
+  // Зураг, variant өөрчлөгдөхөд бичиж буй мэдээллийг (info) хэвээр үлдээнэ
   const reloadDetail = async (id: number) => {
     const res = await fetch(`${API}/products/${id}`);
-    const data = await res.json();
-    setDetail({ variants: data.variants || [], images: data.images || [] });
+    const d = await res.json();
+    setDetail((prev) => ({
+      variants: d.variants || [],
+      images: d.images || [],
+      info: prev?.info ?? infoFrom(d),
+    }));
+    loadProducts(); // жагсаалтын жижиг зураг шинэчлэгдэнэ
+  };
+
+  const saveInfo = async (id: number) => {
+    if (!detail) return;
+    setError("");
+    const i = detail.info;
+    if (!i.name.trim() || !i.price) {
+      setError("Нэр болон үнийг оруулна уу");
+      return;
+    }
+    const res = await fetch(`${API}/products/${id}`, {
+      method: "PUT",
+      headers: authHeaders(),
+      body: JSON.stringify({ ...i, price: Number(i.price) }),
+    });
+    if (!res.ok) {
+      const d = await res.json().catch(() => ({}));
+      setError(d.error || "Хадгалж чадсангүй");
+      return;
+    }
+    flash("Хадгаллаа ✓");
+    loadProducts();
   };
 
   const addVariants = async (p: Product) => {
@@ -207,6 +296,25 @@ export default function AdminPage() {
       setError("Зарим variant нэмэгдсэнгүй, жагсаалтаа шалгана уу");
     setVForm({ sizes: [], color: "", stock: "" });
     reloadDetail(p.id);
+  };
+
+  const updateStock = async (
+    productId: number,
+    variantId: number,
+    stock: string,
+  ) => {
+    setError("");
+    const res = await fetch(`${API}/products/variants/${variantId}`, {
+      method: "PUT",
+      headers: authHeaders(),
+      body: JSON.stringify({ stock: Number(stock) }),
+    });
+    if (!res.ok) {
+      setError("Үлдэгдэл хадгалж чадсангүй");
+    } else {
+      flash("Үлдэгдэл хадгаллаа ✓");
+    }
+    reloadDetail(productId);
   };
 
   const uploadImage = async (id: number, file: File) => {
@@ -256,6 +364,13 @@ export default function AdminPage() {
 
   if (!ready) return null;
 
+  const filtered = products.filter(
+    (p) =>
+      (catFilter === "all" || p.category === catFilter) &&
+      p.name.toLowerCase().includes(q.trim().toLowerCase()),
+  );
+  const visible = filtered.slice(0, limit);
+
   const inputClass =
     "w-full px-4 py-3 rounded-xl border border-lily-border bg-lily-white text-sm text-lily-text placeholder:text-lily-muted focus:outline-none focus:border-lily-accent";
 
@@ -287,11 +402,16 @@ export default function AdminPage() {
             {error}
           </div>
         )}
+        {notice && (
+          <div className="mb-4 px-4 py-3 rounded-xl text-sm bg-green-50 text-green-600">
+            {notice}
+          </div>
+        )}
 
         {tab === "products" ? (
           <div className="grid lg:grid-cols-3 gap-6 items-start">
-            {/* Form */}
-            <div className="bg-white rounded-3xl p-6 space-y-3">
+            {/* Шинэ бүтээгдэхүүн */}
+            <div className="bg-white rounded-3xl p-6 space-y-3 lg:sticky lg:top-24">
               <h2 className="font-display text-xl text-lily-text">
                 Шинэ бүтээгдэхүүн
               </h2>
@@ -328,30 +448,80 @@ export default function AdminPage() {
               </select>
               <button
                 onClick={createProduct}
-                className="w-full bg-lily-rose text-white font-semibold text-sm py-3.5 rounded-2xl hover:bg-lily-deep"
+                disabled={creating}
+                className="w-full bg-lily-rose text-white font-semibold text-sm py-3.5 rounded-2xl hover:bg-lily-deep disabled:opacity-60"
               >
-                Нэмэх
+                {creating ? "Түр хүлээнэ үү..." : "Нэмэх"}
               </button>
             </div>
 
-            {/* List */}
+            {/* Жагсаалт */}
             <div className="lg:col-span-2 bg-white rounded-3xl p-6">
-              <h2 className="font-display text-xl text-lily-text mb-4">
-                Бүтээгдэхүүн ({products.length})
-              </h2>
-              {products.length === 0 ? (
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <h2 className="font-display text-xl text-lily-text">
+                  Бүтээгдэхүүн ({filtered.length})
+                </h2>
+                <input
+                  className="px-4 py-2 rounded-xl border border-lily-border text-sm w-56 focus:outline-none focus:border-lily-accent"
+                  placeholder="Нэрээр хайх"
+                  value={q}
+                  onChange={(e) => {
+                    setQ(e.target.value);
+                    setLimit(PAGE_SIZE);
+                  }}
+                />
+              </div>
+
+              <div className="flex gap-2 flex-wrap mb-4">
+                {CATEGORY_FILTERS.map(([k, l]) => (
+                  <button
+                    key={k}
+                    onClick={() => {
+                      setCatFilter(k);
+                      setLimit(PAGE_SIZE);
+                    }}
+                    className={`px-4 py-1.5 rounded-full text-xs font-semibold border transition-all ${
+                      catFilter === k
+                        ? "bg-lily-rose text-white border-lily-rose"
+                        : "border-lily-border text-lily-muted hover:border-lily-pink"
+                    }`}
+                  >
+                    {l}
+                  </button>
+                ))}
+              </div>
+
+              {filtered.length === 0 ? (
                 <p className="text-sm text-lily-muted py-8 text-center">
-                  Бүтээгдэхүүн байхгүй
+                  Бүтээгдэхүүн олдсонгүй
                 </p>
               ) : (
                 <div className="space-y-2">
-                  {products.map((p) => (
+                  {visible.map((p) => (
                     <div
+                      id={`prod-${p.id}`}
                       key={p.id}
-                      className="rounded-2xl border border-lily-border"
+                      className={`rounded-2xl border transition-colors ${
+                        editing === p.id
+                          ? "border-lily-pink"
+                          : "border-lily-border"
+                      }`}
                     >
-                      <div className="flex items-center justify-between gap-4 p-4">
-                        <div className="min-w-0">
+                      {/* Мөр: дарахад нээгдэнэ */}
+                      <div
+                        onClick={() => openEdit(p.id)}
+                        className="flex items-center gap-4 p-3 cursor-pointer rounded-2xl hover:bg-lily-blush/40"
+                      >
+                        <div className="w-12 h-14 rounded-lg overflow-hidden bg-lily-blush shrink-0">
+                          {p.images?.[0]?.image_url && (
+                            <img
+                              src={p.images[0].image_url}
+                              alt=""
+                              className="w-full h-full object-cover"
+                            />
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
                           <p className="text-sm font-semibold text-lily-text truncate">
                             {p.name}
                           </p>
@@ -359,28 +529,95 @@ export default function AdminPage() {
                             {p.category}
                           </p>
                         </div>
-                        <div className="flex items-center gap-4">
-                          <span className="text-sm font-semibold text-lily-rose whitespace-nowrap">
-                            {Number(p.price).toLocaleString()}₮
-                          </span>
-                          <button
-                            onClick={() => openEdit(p.id)}
-                            className="text-xs text-lily-rose hover:underline"
-                          >
-                            {editing === p.id ? "Хаах" : "Зураг/Хэмжээ"}
-                          </button>
-                          <button
-                            onClick={() => deleteProduct(p.id)}
-                            className="text-xs text-lily-muted hover:text-red-500"
-                          >
-                            Устгах
-                          </button>
-                        </div>
+                        <span className="text-sm font-semibold text-lily-rose whitespace-nowrap">
+                          {Number(p.price).toLocaleString()}₮
+                        </span>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            deleteProduct(p.id);
+                          }}
+                          className="text-xs text-lily-muted hover:text-red-500"
+                        >
+                          Устгах
+                        </button>
+                        <span
+                          className={`text-lily-muted text-xs transition-transform ${
+                            editing === p.id ? "rotate-180" : ""
+                          }`}
+                        >
+                          ▾
+                        </span>
                       </div>
 
+                      {/* Самбар */}
                       {editing === p.id && detail && (
-                        <div className="border-t border-lily-border p-4 space-y-5 bg-lily-blush/40 rounded-b-2xl">
-                          {/* Images */}
+                        <div className="border-t border-lily-border p-4 space-y-6 bg-lily-blush/40 rounded-b-2xl">
+                          {/* Мэдээлэл */}
+                          <div>
+                            <p className="text-[10px] font-semibold tracking-widest uppercase text-lily-muted mb-2">
+                              Мэдээлэл
+                            </p>
+                            <div className="grid grid-cols-2 gap-2">
+                              <input
+                                className={inputClass}
+                                placeholder="Нэр"
+                                value={detail.info.name}
+                                onChange={(e) =>
+                                  setDetail({
+                                    ...detail,
+                                    info: { ...detail.info, name: e.target.value },
+                                  })
+                                }
+                              />
+                              <input
+                                type="number"
+                                className={inputClass}
+                                placeholder="Үнэ (₮)"
+                                value={detail.info.price}
+                                onChange={(e) =>
+                                  setDetail({
+                                    ...detail,
+                                    info: { ...detail.info, price: e.target.value },
+                                  })
+                                }
+                              />
+                              <select
+                                className={inputClass}
+                                value={detail.info.category}
+                                onChange={(e) =>
+                                  setDetail({
+                                    ...detail,
+                                    info: { ...detail.info, category: e.target.value },
+                                  })
+                                }
+                              >
+                                <option value="clothes">Хувцас</option>
+                                <option value="shoes">Гутал</option>
+                                <option value="jewelry">Зүүлт</option>
+                              </select>
+                              <button
+                                onClick={() => saveInfo(p.id)}
+                                className="bg-lily-rose text-white text-sm font-semibold rounded-xl hover:bg-lily-deep py-3"
+                              >
+                                Хадгалах
+                              </button>
+                              <textarea
+                                rows={2}
+                                className={inputClass + " resize-none col-span-2"}
+                                placeholder="Тайлбар"
+                                value={detail.info.description}
+                                onChange={(e) =>
+                                  setDetail({
+                                    ...detail,
+                                    info: { ...detail.info, description: e.target.value },
+                                  })
+                                }
+                              />
+                            </div>
+                          </div>
+
+                          {/* Зураг */}
                           <div>
                             <p className="text-[10px] font-semibold tracking-widest uppercase text-lily-muted mb-2">
                               Зураг
@@ -417,12 +654,12 @@ export default function AdminPage() {
                             </div>
                           </div>
 
-                          {/* Variants */}
+                          {/* Хэмжээ / Өнгө / Үлдэгдэл */}
                           <div>
                             <p className="text-[10px] font-semibold tracking-widest uppercase text-lily-muted mb-2">
                               Хэмжээ / Өнгө / Үлдэгдэл
                             </p>
-                            <div className="space-y-1 mb-3">
+                            <div className="space-y-1.5 mb-3">
                               {detail.variants.length === 0 && (
                                 <p className="text-xs text-lily-muted">
                                   Variant байхгүй
@@ -433,11 +670,27 @@ export default function AdminPage() {
                                   key={v.id}
                                   className="flex items-center justify-between text-sm text-lily-text"
                                 >
-                                  <span>
-                                    {v.size} · {v.color} ·{" "}
-                                    <span className="text-lily-muted">
-                                      {v.stock} ширхэг
-                                    </span>
+                                  <span className="flex items-center gap-2">
+                                    {v.size} · {v.color} ·
+                                    <input
+                                      key={`${v.id}-${v.stock}`}
+                                      type="number"
+                                      min={0}
+                                      defaultValue={v.stock}
+                                      onKeyDown={(e) => {
+                                        if (e.key === "Enter") e.currentTarget.blur();
+                                      }}
+                                      onBlur={(e) => {
+                                        if (
+                                          e.target.value !== "" &&
+                                          e.target.value !== String(v.stock)
+                                        ) {
+                                          updateStock(p.id, v.id, e.target.value);
+                                        }
+                                      }}
+                                      className="w-16 px-2 py-1 rounded-lg border border-lily-border text-xs bg-white"
+                                    />
+                                    <span className="text-lily-muted">ширхэг</span>
                                   </span>
                                   <button
                                     onClick={() => deleteVariant(p.id, v.id)}
@@ -501,7 +754,8 @@ export default function AdminPage() {
                             </div>
                             <p className="text-[11px] text-lily-muted mt-2">
                               Сонгосон хэмжээ бүрт нэг мөр үүснэ. Хэмжээ тус
-                              бүрийн тоо өөр бол тусад нь нэм.
+                              бүрийн тоо өөр бол тусад нь нэм. Үлдэгдлийн тоог
+                              өөрчлөөд өөр газар дарвал (эсвэл Enter) хадгалагдана.
                             </p>
                           </div>
                         </div>
@@ -509,6 +763,15 @@ export default function AdminPage() {
                     </div>
                   ))}
                 </div>
+              )}
+
+              {filtered.length > limit && (
+                <button
+                  onClick={() => setLimit(limit + PAGE_SIZE)}
+                  className="w-full mt-4 py-3 rounded-2xl border border-lily-border text-sm text-lily-muted hover:border-lily-pink hover:text-lily-rose"
+                >
+                  Дахиад {Math.min(PAGE_SIZE, filtered.length - limit)} харуулах
+                </button>
               )}
             </div>
           </div>
@@ -547,7 +810,6 @@ export default function AdminPage() {
                       <span className="text-sm font-semibold text-lily-rose">
                         {Number(o.total_price).toLocaleString()}₮
                       </span>
-
                       <span className="text-[11px] text-lily-muted">
                         {o.payment_method === "transfer" ? "Данс" : "Бэлэн"}
                       </span>

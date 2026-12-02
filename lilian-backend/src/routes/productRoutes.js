@@ -17,6 +17,7 @@ router.post('/:id/images', authMiddleware, adminMiddleware, upload.single('image
 
 router.delete('/images/:imageId', authMiddleware, adminMiddleware, productController.deleteImage)
 router.delete('/variants/:variantId', authMiddleware, adminMiddleware, productController.deleteVariant)
+router.put('/variants/:variantId', authMiddleware, adminMiddleware, productController.updateVariant)
 
 router.put('/:id', authMiddleware, adminMiddleware, productController.update)
 router.delete('/:id', authMiddleware, adminMiddleware, productController.deleteProduct)

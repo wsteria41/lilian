@@ -54,9 +54,26 @@ async function create(name, description, price, category) {
 async function update(id, data) {
     const { name, description, price, category } = data
     const result = await pool.query(
-        'UPDATE products SET name=$1, description=$2, price=$3, category=$4 WHERE id=$5 RETURNING *',
-        [name, description, price, category, id]
+        `UPDATE products
+         SET name = COALESCE($1, name),
+             description = COALESCE($2, description),
+             price = COALESCE($3, price),
+             category = COALESCE($4, category)
+         WHERE id = $5 RETURNING *`,
+        [name ?? null, description ?? null, price ?? null, category ?? null, id]
     )
+    if (result.rows.length === 0) throw new Error('Бүтээгдэхүүн олдсонгүй')
+    return result.rows[0]
+}
+
+async function updateVariantStock(variantId, stock) {
+    const n = Number(stock)
+    if (!Number.isInteger(n) || n < 0) throw new Error('Үлдэгдэл 0 буюу түүнээс их бүхэл тоо байх ёстой')
+    const result = await pool.query(
+        'UPDATE product_variants SET stock = $1 WHERE id = $2 RETURNING *',
+        [n, variantId]
+    )
+    if (result.rows.length === 0) throw new Error('Variant олдсонгүй')
     return result.rows[0]
 }
 
@@ -109,4 +126,4 @@ async function deleteVariant(variantId){
     return { message: 'Variant deleted'}
 }
 
-module.exports = { getAll, getById, create, update, deleteProduct, addVariant, getVariants, uploadImage, deleteImage, deleteVariant }
+module.exports = { getAll, getById, create, update, deleteProduct, addVariant, getVariants, uploadImage, deleteImage, deleteVariant, updateVariantStock }
